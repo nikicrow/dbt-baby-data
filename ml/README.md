@@ -15,10 +15,10 @@ runs, leaves it all out.
 
 ## Getting data
 
-Open the tunnel first, since the database is on fedora-1:
+Set up the SSH alias in the [database connection guide](../README.md#connecting-to-the-database-on-crows-nest), then open the tunnel:
 
 ```bash
-ssh -N fedora-1-db
+ssh -N crows-nest-db
 ```
 
 Credentials come from the `fedora_readonly` target in `~/.dbt/profiles.yml`,
@@ -128,3 +128,71 @@ uv run --group ml jupyter lab ml/notebooks
 ```
 
 In VS Code, pick the repo's `.venv` as the kernel.
+
+## Comparing against TabICL
+
+[TabICL](https://huggingface.co/jingang/TabICL) runs locally with labelled
+context, using the same features and sleep-onset outcomes (within 30 and 60
+minutes) as the existing models. The v2 classifier checkpoint and Hub commit
+are pinned in `baby_ml/tabicl.py`; weights and predictions stay in gitignored
+`ml/data/tabicl/`. Install the optional group and download the model:
+
+```bash
+uv sync --group ml --group tabicl
+uv run --group ml --group tabicl python -m baby_ml.tabicl download
+uv run --group ml --group tabicl python -m baby_ml.tabicl val
+uv run --group ml --group tabicl python -m baby_ml.tabicl test
+uv run --group ml --group tabicl python -m baby_ml.tabicl test --context train val
+```
+
+On macOS, LightGBM also needs `brew install libomp` if OpenMP is missing.
+
+Use `--snapshot PATH` to select a frozen parquet, `--label is_asleep_30_mins`
+to run one horizon, and `--estimators 1 --device cpu` for the laptop defaults.
+The first snapshot needs the database tunnel described above. Full-context
+CPU inference may be slow; predictions are cached by actual data and settings.
+
+On the Mac Studio, open `notebooks/06_tabicl_comparison.ipynb` in VS Code
+and select the repo's `.venv/bin/python` kernel. Run the setup cell, then
+**Load dev data**.
+
+The notebook reads the local dbt `dev` target in `baby_data/profiles.yml` and
+freezes the training set under `ml/data/dev/`. Run all cells to score TabICL
+alongside the tree models and a training-prevalence baseline on validation.
+TabICL uses labelled training examples with frozen pretrained weights. On a
+cache miss, the notebook runs inference in a separate process so the kernel
+can run the tree models without loading PyTorch. Restart the kernel if an
+earlier session already imported PyTorch. Optional cells run exploratory test
+comparisons.
+
+To run the CLI against that same dev data, pass its printed snapshot path
+with `--snapshot`. The CLI's default source follows the tunnel setup above.
+
+## Fine-tuning TabICL on the Mac Studio
+
+Open [07_tabicl_finetuning.ipynb](notebooks/07_tabicl_finetuning.ipynb) with the
+same kernel as notebook 06. It reads saved runs and compares frozen and
+fine-tuned TabICL, LightGBM and XGBoost. It also shows the original
+full-context TabICL baseline when the matching notebook 06 cache exists.
+
+```bash
+uv run --group ml --group tabicl python -m baby_ml.tabicl_finetune
+```
+
+The default uses the newest frozen local dev snapshot. Pass `--refresh-dev`
+to read local PostgreSQL or `--snapshot PATH` to reproduce a specific run.
+Each horizon starts from the pinned v2 weights. The experiment trains the
+in-context stage for eight AdamW updates with 384 rows per episode, reserving
+the latest training days per baby for checkpoint selection. Matched frozen
+and fine-tuned models both use a seeded 768-row context. The full forward
+validation set is scored. Each run saves model checkpoints, context row IDs,
+predictions, metrics and paired baby-day bootstrap intervals under the
+gitignored `ml/data/dev/tabicl_finetune/` directory. The checkpoint contains
+weights. Replaying inference also requires the recorded labelled context
+and the feature and estimator settings used by the experiment.
+
+CPU is the default. `--device mps` requires working PyTorch Metal access in
+the current process. Use `--label is_asleep_30_mins` for a single-horizon run.
+Compare PR-AUC and Brier on validation, including the Imogen-only scores,
+then use `--split test` with the locked settings and snapshot for the final
+evaluation.
