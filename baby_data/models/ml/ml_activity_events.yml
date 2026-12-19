@@ -1,0 +1,30 @@
+version: 2
+
+models:
+  - name: ml_activity_events
+    description: >
+      One row per recorded activity event for each baby. Combines merged sleep
+      blocks, feeding sessions, and nappy changes into the timeline used by
+      the activity forecasting notebook. Night sleep and other feeds remain
+      visible so they can be distinguished from gaps in recorded activity.
+    columns:
+      - name: baby_id
+        description: Baby profile identifier, stored as text.
+        tests: [not_null]
+      - name: event_id
+        description: Sleep block, feeding session, or nappy change identifier, stored as text.
+        tests: [not_null, unique]
+      - name: event_type
+        description: Activity category. Other feeds include bottle and solid feeds.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [nap, night_sleep, breastfeed, other_feed, nappy_change]
+      - name: start_time
+        description: Recorded start time of the activity, or the event timestamp for a nappy change.
+        tests: [not_null]
+      - name: end_time
+        description: Recorded end time of the sleep block or feeding session, when available. Null for nappy changes.
+      - name: date_of_birth
+        description: Date of birth from the baby profile, used to derive age at prediction time.
